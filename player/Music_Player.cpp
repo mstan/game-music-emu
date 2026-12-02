@@ -2,8 +2,8 @@
 
 #include "Music_Player.h"
 
-#include <memory>
 #include <string.h>
+#include <ctype.h>
 #include "SDL_rwops.h"
 #include "Archive_Reader.h"
 
@@ -37,35 +37,40 @@ static const int fill_rate = 80;
 
 // Simple sound driver using SDL
 typedef void (*sound_callback_t)( void* data, short* out, int count );
-static const char* sound_init( uint32_t sample_rate, int buf_size, sound_callback_t, void* data );
+static const char* sound_init( long sample_rate, int buf_size, sound_callback_t, void* data );
 static void sound_start();
 static void sound_stop();
 static void sound_cleanup();
 
+// GME_4CHAR('a','b','c','d') = 'abcd' (four character integer constant)
+#define GME_4CHAR( a, b, c, d ) \
+	((a&0xFF)*0x1000000L + (b&0xFF)*0x10000L + (c&0xFF)*0x100L + (d&0xFF))
+
 struct arc_type_t {
-	uint32_t signature;
+	long header;
 	Archive_Reader* (*new_arc)();
 };
 
+#ifdef RARDLL
+static Archive_Reader* new_rar_reader() { return GME_NEW Rar_Reader; }
+#endif
+
 static const arc_type_t arcs[] = {
 #ifdef RARDLL
-	{ Rar_Reader::signature, []{ return (Archive_Reader*)GME_NEW Rar_Reader; } },
-#endif
-#ifdef HAVE_LIBARCHIVE
-	{ Zip_Reader::signature, []{ return (Archive_Reader*)GME_NEW Zip_Reader; } },
+	{ GME_4CHAR('R','a','r','!'), &new_rar_reader },
 #endif
 	{ 0, nullptr }
 };
 
 Music_Player::Music_Player()
 {
-	emu_        = nullptr;
-	scope_buf   = nullptr;
+	emu_        = 0;
+	scope_buf   = 0;
 	paused      = false;
-	track_info_ = nullptr;
+	track_info_ = NULL;
 }
 
-gme_err_t Music_Player::init( uint32_t rate )
+gme_err_t Music_Player::init( long rate )
 {
 	sample_rate = rate;
 
@@ -81,7 +86,7 @@ void Music_Player::stop()
 {
 	sound_stop();
 	gme_delete( emu_ );
-	emu_ = nullptr;
+	emu_ = NULL;
 }
 
 Music_Player::~Music_Player()
@@ -94,19 +99,16 @@ Music_Player::~Music_Player()
 // check if file is an archive
 const arc_type_t* identify_archive( const char* path )
 {
+	long header;
+	char h[4];
 	FILE *in = fopen( path, "rb" );
 	if ( !in )
 		return nullptr;
-
-	char h[4];
-	size_t read = fread( h, sizeof( char ), sizeof h, in );
+	fread( h, 1, sizeof h, in );
 	fclose( in );
-	if ( read != sizeof h )
-		return nullptr;
-
-	uint32_t signature = GME_4CHAR( h[0], h[1], h[2], h[3] );
-	for ( const arc_type_t* arc = arcs; arc->signature; arc++ )
-		if ( arc->signature == signature )
+	header = GME_4CHAR( h[0], h[1], h[2], h[3] );
+	for ( const arc_type_t* arc = arcs; arc->header; arc++ )
+		if ( arc->header == header )
 			return arc;
 	return nullptr;
 }
@@ -152,7 +154,7 @@ gme_err_t Music_Player::load_file(const char* path , bool by_mem)
 		const arc_type_t* arc = identify_archive( path );
 		if ( arc )
 		{
-			std::unique_ptr<Archive_Reader> ptr(arc->new_arc());
+			Archive_Reader* ptr = arc->new_arc();
 			if ( !ptr )
 				return "Failed to create archive reader";
 			Archive_Reader& in = *ptr;
@@ -165,30 +167,27 @@ gme_err_t Music_Player::load_file(const char* path , bool by_mem)
 			int n = 0;
 			uint8_t *bp = buf.begin();
 			gme_type_t emu_type = nullptr;
-			arc_entry_t entry;
-			gme_err_t res;
-			while ( !(res = in.next( bp, &entry )) )
+			while( in.next_entry() )
 			{ // copy data and file sizes
 				gme_type_t t;
-				if ( !(t = gme_identify_extension( entry.name )) )
-					continue;
-				if ( !emu_type )
-					emu_type = t;
-				if ( t == emu_type )
-					bp += (sizes[n++] = entry.size);
+				RETURN_ERR( in.read( bp ) );
+				if ( (t = gme_identify_extension( in.entry_name() ))
+				&& gme_fixed_track_count( t ) == 1 )
+				{
+					if ( !emu_type )
+						emu_type = t;
+					if ( t == emu_type )
+						bp += (sizes[n++] = in.entry_size());
+				}
 			}
-			if ( res != arc_eof )
-				return res;
+			delete ptr;
 
 			if ( !emu_type )
 				return gme_wrong_file_type;
 			emu_ = gme_new_emu( emu_type, sample_rate );
 			if ( !emu_ )
 				return "Out of memory";
-			if ( gme_fixed_track_count( emu_type ) == 1 )
-				RETURN_ERR( gme_load_tracks( emu_, buf.begin(), sizes.begin(), n ) );
-			else
-				RETURN_ERR( gme_load_data( emu_, buf.begin(), sizes[0] ) );
+			RETURN_ERR( gme_load_tracks( emu_, buf.begin(), sizes.begin(), n ) );
 		}
 		else
 			RETURN_ERR( gme_open_file( path, &emu_, sample_rate ) );
@@ -229,7 +228,7 @@ gme_err_t Music_Player::start_track( int track )
 						track_info_->loop_length * 2;
 
 		if ( track_info_->length <= 0 )
-			track_info_->length = (uint32_t) (2.5 * 60 * 1000);
+			track_info_->length = (long) (2.5 * 60 * 1000);
 		gme_set_fade_msecs( emu_, track_info_->length, 8000 );
 
 		paused = false;
@@ -337,7 +336,7 @@ void Music_Player::fill_buffer( void* data, sample_t* out, int count )
 
 // Sound output driver using SDL
 
-#include "SDL_audio.h"
+#include "SDL.h"
 
 static sound_callback_t sound_callback;
 static void* sound_callback_data;
@@ -348,7 +347,7 @@ static void sdl_callback( void* /* data */, Uint8* out, int count )
 		sound_callback( sound_callback_data, (short*) out, count / 2 );
 }
 
-static const char* sound_init( uint32_t sample_rate, int buf_size,
+static const char* sound_init( long sample_rate, int buf_size,
 		sound_callback_t cb, void* data )
 {
 	sound_callback = cb;

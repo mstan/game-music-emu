@@ -106,16 +106,11 @@ inline blip_time_t Vgm_Emu_Impl::to_blip_time( vgm_time_t t ) const
 	return (t * blip_time_factor) >> blip_time_bits;
 }
 
-void Vgm_Emu_Impl::write_pcm( vgm_time_t vgm_time, int amp )
+void Vgm_Emu_Impl::write_pcm( vgm_time_t vgm_time, int amp, int index )
 {
-	blip_time_t blip_time = to_blip_time( vgm_time );
-	int old = dac_amp;
-	int delta = amp - old;
-	dac_amp = amp;
-	if ( old >= 0 )
-		dac_synth.offset_inline( blip_time, delta, &blip_buf );
-	else
-		dac_amp |= dac_disabled;
+	// Use YM2612 channel 6's DAC gate, stereo routing and voice mute.
+	if ( ym2612[index].enabled() && ym2612[index].run_until( to_fm_time( vgm_time ) ) )
+		ym2612[index].write0( ym2612_dac_port, amp );
 }
 
 blip_time_t Vgm_Emu_Impl::run_commands( vgm_time_t end_time )
@@ -191,11 +186,6 @@ blip_time_t Vgm_Emu_Impl::run_commands( vgm_time_t end_time )
 			}
 			else if ( ym2612[0].run_until( to_fm_time( vgm_time ) ) )
 			{
-				if ( pos [0] == 0x2B )
-				{
-					dac_disabled = (pos [1] >> 7 & 1) - 1;
-					dac_amp |= dac_disabled;
-				}
 				ym2612[0].write0( pos [0], pos [1] );
 			}
 			pos += 2;
@@ -210,15 +200,10 @@ blip_time_t Vgm_Emu_Impl::run_commands( vgm_time_t end_time )
 		case cmd_ym2612_2_port0:
 			if ( pos [0] == ym2612_dac_port )
 			{
-				write_pcm( vgm_time, pos [1] );
+				write_pcm( vgm_time, pos [1], 1 );
 			}
 			else if ( ym2612[1].run_until( to_fm_time( vgm_time ) ) )
 			{
-				if ( pos [0] == 0x2B )
-				{
-					dac_disabled = (pos [1] >> 7 & 1) - 1;
-					dac_amp |= dac_disabled;
-				}
 				ym2612[1].write0( pos [0], pos [1] );
 			}
 			pos += 2;

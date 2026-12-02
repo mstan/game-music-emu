@@ -54,9 +54,7 @@ protected:
 
 	byte const* pcm_data;
 	byte const* pcm_pos;
-	int dac_amp;
-	int dac_disabled; // -1 if disabled
-	void write_pcm( vgm_time_t, int amp );
+	void write_pcm( vgm_time_t, int amp, int chip = 0 );
 
 	Ym_Emu<Ym2612_Emu> ym2612[2];
 	Ym_Emu<Ym2413_Emu> ym2413[2];
@@ -65,7 +63,6 @@ protected:
 	Sms_Apu psg[2];
 	bool psg_dual;
 	bool psg_t6w28;
-	Blip_Synth<blip_med_quality,1> dac_synth;
 
 	friend class Vgm_Emu;
 };

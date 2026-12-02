@@ -263,7 +263,6 @@ void Vgm_Emu::update_eq( blip_eq_t const& eq )
 	psg[0].treble_eq( eq );
 	if ( psg_dual )
 		psg[1].treble_eq( eq );
-	dac_synth.treble_eq( eq );
 }
 
 void Vgm_Emu::set_voice( int i, Blip_Buffer* c, Blip_Buffer* l, Blip_Buffer* r )
@@ -297,7 +296,6 @@ void Vgm_Emu::set_voice( int i, Blip_Buffer* c, Blip_Buffer* l, Blip_Buffer* r )
 void Vgm_Emu::mute_voices_( int mask )
 {
 	Classic_Emu::mute_voices_( mask );
-	dac_synth.output( &blip_buf );
 	if ( uses_fm )
 	{
 		psg[0].output( (mask & 0x80) ? 0 : &blip_buf );
@@ -305,7 +303,6 @@ void Vgm_Emu::mute_voices_( int mask )
 			psg[1].output( (mask & 0x80) ? 0 : &blip_buf );
 		if ( ym2612[0].enabled() )
 		{
-			dac_synth.volume( (mask & 0x40) ? 0.0 : 0.1115 / 256 * fm_gain * gain() );
 			ym2612[0].mute_voices( mask );
 			if ( ym2612[1].enabled() )
 				ym2612[1].mute_voices( mask );
@@ -452,11 +449,9 @@ blargg_err_t Vgm_Emu::start_track_( int track )
 	if ( psg_dual )
 		psg[1].reset( get_le16( header().noise_feedback ), header().noise_width );
 
-	dac_disabled = -1;
 	pos          = data + header_size;
 	pcm_data     = pos;
 	pcm_pos      = pos;
-	dac_amp      = -1;
 	vgm_time     = 0;
 	if ( get_le32( header().version ) >= 0x150 )
 	{
